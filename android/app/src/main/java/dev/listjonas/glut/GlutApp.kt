@@ -3,6 +3,7 @@ package dev.listjonas.glut
 import android.app.Application
 import android.content.Context
 import dev.listjonas.glut.data.Captures
+import dev.listjonas.glut.data.DriftStore
 import dev.listjonas.glut.data.FlatStore
 import dev.listjonas.glut.data.SettingsStore
 import dev.listjonas.glut.engine.Alerts
@@ -41,7 +42,8 @@ class Graph(val app: Application) {
     val permissionTick = MutableStateFlow(0)
     val settings = SettingsStore(File(app.filesDir, "settings.json"), scope)
     val flats = FlatStore(File(app.filesDir, "flat"), scope)
-    val engine = Engine(settings, flats, diag, scope)
+    val drifts = DriftStore(File(app.filesDir, "drift.json"), scope)
+    val engine = Engine(settings, flats, diag, scope, drifts)
     val gl = LiveGl(engine, diag).apply { frameRate = { settings.value.frameRate } }
     val shutter = Shutter(settings, engine, diag, scope)
     val sources = SourceManager(app, engine, shutter, diag) { settings.value.frameRate }

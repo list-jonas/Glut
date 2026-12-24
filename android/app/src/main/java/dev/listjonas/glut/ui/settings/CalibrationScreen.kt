@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.listjonas.glut.R
 import dev.listjonas.glut.core.COUNTS_PER_K
+import dev.listjonas.glut.core.DriftModel
+import dev.listjonas.glut.core.DriftState
+import dev.listjonas.glut.core.DriftVerdict
 import dev.listjonas.glut.core.FlatField
 import dev.listjonas.glut.core.KELVIN
 import dev.listjonas.glut.core.NonUniformity
@@ -93,6 +96,7 @@ fun CalibrationScreen() {
         ScreenColumn(p, spacing = 24.dp) {
             if (!cam.live) NoSource(cam.kind)
             ShutterSection(cam)
+            DriftSection(cam)
             FlatSection(cam)
             OtherSections()
         }
@@ -160,7 +164,7 @@ private fun ShutterStatus(cam: Cam) {
         Fact(stringResource(R.string.calib_last), stringResource(R.string.calib_ago, duration(since)))
         val next = st.nextS
         Fact(stringResource(R.string.calib_next), when { !st.auto -> stringResource(R.string.calib_next_manual); st.suspended -> stringResource(R.string.calib_next_paused); next == null -> "—"; next == 0 -> stringResource(R.string.calib_next_now); else -> stringResource(R.string.calib_next_in, duration(next)) })
-        if (st.auto && next != null) LinearProgressIndicator({ (since / s.autoShutter.maxS.toFloat()).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+        if (st.auto && next != null) LinearProgressIndicator({ (since / (st.intervalS ?: s.autoShutter.maxS).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
         val drift = st.driftC ?: 0f
         Fact(
             stringResource(R.string.calib_drift_now),
@@ -188,6 +192,51 @@ private fun ShutterStatus(cam: Cam) {
             Text(stringResource(if (busy) R.string.calib_calibrating else R.string.calib_now), Modifier.padding(start = 10.dp))
         }
         if (refused) Text(stringResource(R.string.calib_refused), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.error, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** What earlier calibrations have taught about the drift in between. */
+@Composable
+private fun DriftSection(cam: Cam) {
+    val graph = LocalGraph.current
+    val s by graph.settings.state.collectAsStateWithLifecycle()
+    val models by graph.drifts.models.collectAsStateWithLifecycle()
+    val last by graph.engine.drift.last.collectAsStateWithLifecycle()
+    val known = cam.live && cam.serial.isNotEmpty()
+    val model = remember(models, cam.serial, cam.highGain) { graph.drifts.get(cam.serial, cam.highGain) }
+    var ask by remember { mutableStateOf(false) }
+    Section(stringResource(R.string.calib_comp), stringResource(R.string.calib_comp_footer)) {
+        SwitchRow(stringResource(R.string.calib_comp), s.driftCompensation, { v -> graph.settings.update { it.copy(driftCompensation = v) } }, stringResource(R.string.calib_comp_text))
+        if (s.driftCompensation && known) {
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Fact(
+                    stringResource(R.string.calib_comp_state),
+                    when (model?.state ?: DriftState.LEARNING) {
+                        DriftState.LEARNING -> stringResource(R.string.calib_comp_learning, model?.memory?.notes?.size ?: 0, DriftModel.NEEDED)
+                        DriftState.UNSURE -> stringResource(R.string.calib_comp_unsure)
+                        DriftState.ACTIVE -> stringResource(R.string.calib_comp_active)
+                        DriftState.OFF -> stringResource(R.string.calib_comp_off)
+                    },
+                )
+                val before = model?.memory?.before
+                val after = model?.memory?.after
+                if (before != null) Fact(
+                    stringResource(R.string.calib_comp_last),
+                    if (after != null) stringResource(R.string.calib_from_to, Format.delta(before, s.unit, 2), Format.delta(after, s.unit, 2)) else Format.delta(before, s.unit, 2),
+                )
+                val hint = when (last) {
+                    DriftVerdict.MOTION, DriftVerdict.SHIFT, DriftVerdict.STRUCTURE, DriftVerdict.IMPLAUSIBLE -> R.string.calib_comp_moved
+                    else -> if (model?.state == DriftState.OFF) R.string.calib_comp_off_text else null
+                }
+                if (hint != null) Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        RowDivider()
+        NavRow(stringResource(R.string.calib_comp_reset), { ask = true }, enabled = if (known) model != null else models.isNotEmpty(), chevron = false)
+    }
+    if (ask) ConfirmDialog(stringResource(R.string.calib_comp_reset), stringResource(if (known) R.string.calib_comp_reset_text else R.string.calib_comp_reset_all), stringResource(R.string.reset), { ask = false }, destructive = true) {
+        graph.drifts.reset(cam.serial.takeIf { known })
     }
 }
 
@@ -337,6 +386,7 @@ private fun OtherSections() {
     if (ask) ConfirmDialog(stringResource(R.string.calib_reset), stringResource(R.string.calib_reset_text), stringResource(R.string.reset), { ask = false }, destructive = true) {
         graph.settings.update { it.resetCalibration() }
         graph.flats.clear()
+        graph.drifts.reset()
     }
 }
 

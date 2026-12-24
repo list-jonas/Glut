@@ -15,6 +15,7 @@ import dev.listjonas.glut.counts
 import dev.listjonas.glut.data.AlarmSide
 import dev.listjonas.glut.data.Alarms
 import dev.listjonas.glut.data.EnvProfile
+import dev.listjonas.glut.data.DriftStore
 import dev.listjonas.glut.data.FlatStore
 import dev.listjonas.glut.data.Settings
 import dev.listjonas.glut.data.SettingsStore
@@ -28,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -52,9 +54,10 @@ class EngineTest {
     private val diag = Diagnostics()
     private val store by lazy { SettingsStore(tmp.newFile("x.json").apply { writeText("{}") }, scope).also { runBlocking { it.loaded.await() } } }
     private val flats by lazy { FlatStore(tmp.newFolder("flat"), scope) }
+    private val drifts by lazy { DriftStore(null, scope) }
     private val taps = AtomicInteger()
     private val engine by lazy {
-        Engine(store, flats, diag, scope) { time.get() }.also { e -> e.serial = { serial }; e.rawTap = { _, _ -> taps.incrementAndGet() } }
+        Engine(store, flats, diag, scope, drifts) { time.get() }.also { e -> e.serial = { serial }; e.rawTap = { _, _ -> taps.incrementAndGet() } }
     }
     @Volatile private var serial = "S1"
 
@@ -239,6 +242,38 @@ class EngineTest {
         serial = ""
         send(flat(40.0)); assertEquals("camera unknown", 40f, live.hot, 0.02f)
         assertNotNull(even)
+    }
+
+    @Test fun learnedDriftLeavesReadingsPictureAndSavedCounts() = runBlocking {
+        plain()
+        // 0.5 °C per minute and more in one corner, from three calibrations
+        for (i in 0..2) drifts.update("S1", true) { it.learn(dev.listjonas.glut.core.DriftNote(60f + i, null, List(15) { k -> if (k == 0) 32f * (60 + i) / 60 else if (k == 1) 8f * (60 + i) / 60 else 0f })) }
+        fun nuc() { engine.offer(flat(30.0), time.addAndGet(100), FrameSink.CALIBRATING) }
+        send(flat(30.0)); nuc()
+        send(flat(30.0))
+        assertEquals("zero right after a calibration", 30f, live.centre, 0.02f)
+        send(flat(30.5), stepMs = 60_000)
+        assertEquals(30f, live.centre, 0.05f)
+        val c = engine.snapshot().counts
+        assertEquals(30.0, c[at(128, 96)] / 64.0 - KELVIN, 0.05)
+        assertTrue("map", abs(c[at(5, 96)] - c[at(250, 96)]) > 20)
+        engine.setFrozen(true)
+        send(flat(31.0), stepMs = 60_000); again()
+        assertEquals("a frozen picture keeps its own drift", 30f, live.centre, 0.05f)
+        engine.setFrozen(false)
+        send(flat(31.0)); assertEquals(30.1f, live.centre, 0.15f)
+        store.update { it.copy(driftCompensation = false) }
+        send(flat(31.0)); send(flat(31.0)); assertEquals("off", 31f, live.centre, 0.02f)
+        store.update { it.copy(driftCompensation = true) }
+        serial = "S2"
+        send(flat(31.0), stepMs = 2000); assertEquals("another camera", 31f, live.centre, 0.02f)
+        serial = "S1"
+        send(flat(31.0), stepMs = 2000); assertTrue(live.centre < 30.4f)
+        nuc(); send(flat(30.0))
+        assertEquals(30f, live.centre, 0.02f)
+        send(flat(30.5), stepMs = 60_000)
+        engine.correctShading = false; engine.reset()
+        send(flat(30.5)); assertEquals("files are left alone", 30.5f, live.centre, 0.02f)
     }
 
     @Test fun smallObjectsSurviveAndDefectsAreRepaired() {
@@ -453,6 +488,7 @@ class EngineTest {
         val s = Sensor(1, mapOf(at(30, 30) to 90.0))
         flats.save(FlatFields.build("f", "f", 1, true, 0, "S1", s.mean { _, _ -> 24.0 }, s.mean { _, _ -> 24.0 }))
         store.update { it.copy(denoise = 2, tone = dev.listjonas.glut.core.ToneMode.HISTOGRAM, flat = it.flat.withActive("S1", true, "f").copy(stripes = true)) }
+        repeat(3) { i -> drifts.update("S1", true) { it.learn(dev.listjonas.glut.core.DriftNote(60f + i, null, List(15) { 5f })) } }
         val frames = List(8) { s.frame { x, y -> 24.0 + if (x in 40..90 && y > 60) 10 else 0 } }
         val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
         var id = 0L

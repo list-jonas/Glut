@@ -11,28 +11,49 @@ import java.util.Random
 class ControlTest {
     private val scheduler = AutoShutterScheduler(0).apply { config = AutoShutterConfig(true, 30, 180, 1f) }
 
-    @Test fun maximumInterval() {
+    /** Readings every 5 s up to `to`, moving by `perMin` °C per minute. */
+    private fun readings(from: Long, to: Long, perMin: Float, start: Int = 7000) { for (t in from..to step 5000) scheduler.onVtemp((start + perMin * 36 * (t - from) / 60_000f).toInt(), t) }
+
+    @Test fun maximumIntervalOnceTheSensorIsStable() {
+        readings(0, 175_000, 0f)
+        assertEquals(180, scheduler.intervalS(179_999))
         assertFalse(scheduler.due(179_999))
         assertTrue(scheduler.due(180_000))
         scheduler.onNuc(180_000)
-        assertFalse(scheduler.due(300_000))
+        readings(180_000, 360_000, 0f)
+        assertFalse(scheduler.due(359_000))
         assertTrue(scheduler.due(360_000))
     }
 
+    @Test fun soonerWhileTheSensorWarmsUp() {
+        readings(0, 60_000, 1f)
+        assertEquals("not before the minimum", 30, scheduler.intervalS(60_000))
+        val s = AutoShutterScheduler(0).apply { config = AutoShutterConfig(true, 30, 180, 1f) }
+        // the pace falls from 1 °C to nothing within ten minutes, up or down
+        var v = 0f
+        val seen = ArrayList<Int>()
+        for (t in 0..900_000L step 5000) { v -= maxOf(0f, 1 - t / 600_000f) / 12; s.onVtemp((7000 + 36 * v).toInt(), t); if (t % 60_000 == 0L && t > 0) seen += s.intervalS(t) }
+        assertTrue("$seen", seen.first() <= 35 && seen.last() == 180 && seen.zipWithNext().all { (a, b) -> b >= a * 0.8f })
+        assertTrue("$seen", seen[4] in 45..90)
+    }
+
+    @Test fun withoutReadingsTheTimeSincePluggingInCounts() {
+        assertEquals(listOf(30, 30, 105, 180, 180), listOf(0L, 120_000L, 360_000L, 600_000L, 9_000_000L).map { scheduler.intervalS(it) })
+        scheduler.config = AutoShutterConfig(true, 60, 60)
+        assertEquals(60, scheduler.intervalS(0))
+    }
+
     @Test fun driftNeverInsideTheMinimumInterval() {
-        scheduler.onVtemp(7000)
-        scheduler.onVtemp(7035)
-        assertFalse(scheduler.due(60_000))
-        scheduler.onVtemp(7036)
+        scheduler.onVtemp(7000, 0)
+        scheduler.onVtemp(7036, 5000)
         assertEquals(1f, scheduler.driftC(), 0f)
         assertFalse(scheduler.due(29_999))
         assertTrue(scheduler.due(30_000))
-        scheduler.onVtemp(6960)
+        scheduler.onVtemp(6960, 30_000)
         assertTrue("cooling counts too", scheduler.due(30_000))
         scheduler.onNuc(30_000)
-        scheduler.onVtemp(7036) // new reference
+        scheduler.onVtemp(7036, 30_000) // new reference
         assertEquals(0f, scheduler.driftC(), 0f)
-        assertFalse(scheduler.due(100_000))
     }
 
     @Test fun offAndSuspended() {

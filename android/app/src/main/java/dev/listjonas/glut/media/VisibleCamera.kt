@@ -224,7 +224,7 @@ class VisibleCamera(private val app: Context, private val gl: LiveGl, private va
     private val path = Path()
 
     private fun paintDemo(c: Canvas) {
-        val t = (SystemClock.elapsedRealtime() - demoStart()) / 1000f
+        val t = DemoScene.time((SystemClock.elapsedRealtime() - demoStart()) / 1000f)
         c.save()
         c.translate(c.width / 2f, c.height / 2f)
         val k = c.width / 256f / MARGIN

@@ -245,6 +245,13 @@ object FlatFields {
         return outliers(img, median3(img)).small
     }
 
+    /** Objects or edges in a difference that should only hold noise; single lines and pixels do not count. */
+    internal fun hasStructure(d: FloatArray): Boolean {
+        val img = withoutStripes(d)
+        val m = median3(img)
+        return outliers(img, m).largest > 2 || hasEdges(m)
+    }
+
     private class Outliers(val small: IntArray, val largest: Int)
 
     private fun outliers(img: FloatArray, med: FloatArray): Outliers {

@@ -27,6 +27,10 @@ class Diagnostics(private val clock: () -> Long = { SystemClock.elapsedRealtime(
     @Volatile var vtemp: Int? = null
         set(v) { field = v; if (v != null) note(v) }
     @Volatile var shutterMode = "–"
+    /** Calibrations of this session: when, and what the drift was. */
+    private val drift = ArrayDeque<String>()
+    /** Every reading of the last 20 minutes, one per 10 s. */
+    private val recent = ArrayDeque<Pair<Long, Int>>()
     private val info = LinkedHashMap<String, String>()
     private val log = ArrayDeque<String>()
     private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
@@ -46,10 +50,11 @@ class Diagnostics(private val clock: () -> Long = { SystemClock.elapsedRealtime(
         if (trend.isEmpty()) { if (began == 0L) began = t; lowest = v; highest = v }
         lowest = minOf(lowest, v); highest = maxOf(highest, v)
         if (trend.isEmpty() || t - trend.last().first >= 60_000) { if (trend.size >= 180) trend.removeAt(1); trend.addLast(t to v) }
+        if (recent.isEmpty() || t - recent.last().first >= 9_500) { if (recent.size >= 120) recent.removeFirst(); recent.addLast(t to v) }
     }
 
     /** Another camera or the same one plugged in again. */
-    fun newSession() = synchronized(trend) { trend.clear(); began = 0; streamingMs = 0; standbyMs = 0; state = 0; stateSince = clock() }
+    fun newSession() = synchronized(trend) { trend.clear(); recent.clear(); drift.clear(); began = 0; streamingMs = 0; standbyMs = 0; state = 0; stateSince = clock() }
 
     fun running(streaming: Boolean, standby: Boolean) = synchronized(trend) { settle(); state = if (streaming) 1 else if (standby) 2 else 0 }
 
@@ -70,6 +75,18 @@ class Diagnostics(private val clock: () -> Long = { SystemClock.elapsedRealtime(
     }
 
     private fun history(): String = synchronized(trend) { trend.joinToString(" ") { "${(it.first - began) / 60_000}:${it.second}" } }
+
+    private fun recentHistory(): String = synchronized(trend) { recent.joinToString(" ") { "${(it.first - began) / 1000}:${it.second}" } }
+
+    /** One calibration; `atMs` is elapsed time. */
+    fun drift(atMs: Long, line: String) {
+        synchronized(trend) {
+            if (began == 0L) began = atMs
+            if (drift.size >= 100) drift.removeFirst()
+            drift.addLast("%d s, %s".format(Locale.ROOT, (atMs - began) / 1000, line))
+        }
+        log("NUC: $line")
+    }
 
     fun setInfo(key: String, value: String) = synchronized(info) { info[key] = value; Unit }
     fun info(key: String): String? = synchronized(info) { info[key] }
@@ -96,8 +113,12 @@ class Diagnostics(private val clock: () -> Long = { SystemClock.elapsedRealtime(
         val (run, rest) = times()
         appendLine("vtemp since connect: ${vtempTrend()}")
         appendLine("vtemp by minute: ${history()}")
+        appendLine("vtemp by second: ${recentHistory()}")
         appendLine("streaming $run s, standby $rest s")
         infos().forEach { appendLine("${it.first}: ${it.second}") }
+        appendLine()
+        appendLine("calibrations (seconds since the first sensor reading; drift before each one, measured and predicted):")
+        synchronized(trend) { drift.toList() }.ifEmpty { listOf("–") }.forEach(::appendLine)
         appendLine()
         appendLine(descriptors)
         appendLine()

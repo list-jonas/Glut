@@ -110,6 +110,8 @@ data class Settings(
     val quarter: Int = 0, val mirrorH: Boolean = false, val mirrorV: Boolean = false, val autoRotate: Boolean = true,
     val range: RangeSetting = RangeSetting(), val minSpan: Float = 2f,
     val autoShutter: AutoShutterConfig = AutoShutterConfig(), val shutterPauseInVideo: Boolean = true,
+    /** Subtracts what earlier calibrations have taught about the drift in between. */
+    val driftCompensation: Boolean = true,
     val flat: FlatSettings = FlatSettings(),
     val correction: TempCorrection = TempCorrection(),
     val alignment: Map<String, Alignment> = emptyMap(), val fusionDistance: Float = 1f,
@@ -170,5 +172,5 @@ data class Settings(
         )
     }
 
-    fun resetCalibration() = copy(flat = FlatSettings(), correction = TempCorrection(), alignment = emptyMap(), autoShutter = AutoShutterConfig(), shutterPauseInVideo = true)
+    fun resetCalibration() = copy(flat = FlatSettings(), correction = TempCorrection(), alignment = emptyMap(), autoShutter = AutoShutterConfig(), shutterPauseInVideo = true, driftCompensation = true)
 }

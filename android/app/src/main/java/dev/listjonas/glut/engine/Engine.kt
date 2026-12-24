@@ -28,6 +28,7 @@ import dev.listjonas.glut.core.ToolReading
 import dev.listjonas.glut.core.ToolType
 import dev.listjonas.glut.core.W
 import dev.listjonas.glut.data.Delta
+import dev.listjonas.glut.data.DriftStore
 import dev.listjonas.glut.data.FlatStore
 import dev.listjonas.glut.data.Settings
 import dev.listjonas.glut.data.SettingsStore
@@ -120,8 +121,10 @@ class DisplayExchange {
  */
 class Engine(
     private val store: SettingsStore, private val flats: FlatStore, private val diag: Diagnostics, scope: CoroutineScope,
+    drifts: DriftStore = DriftStore(null, scope),
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
+    val drift = DriftTracker(drifts, diag, clock) { work -> scope.launch { runCatching(work).onFailure { diag.log("drift: $it") } } }
     val display = DisplayExchange()
     private val _live = MutableStateFlow<Live?>(null)
     val live: StateFlow<Live?> = _live
@@ -160,6 +163,7 @@ class Engine(
     private var pendingHigh = true
     private var pendingTime = 0L
     private var pendingGeneration = 0
+    private var pendingGap = 0
     private var dirty = false
     private var haveFrame = false
     /** Increases with every reset; whatever belongs to an older one is not published any more. */
@@ -171,6 +175,11 @@ class Engine(
     private var raw = ShortArray(N)
     private var frameHigh = true
     private var frameGeneration = -1
+    private var frameGap = 0
+    /** The learned drift that belongs to the picture in [temporal]; a frozen one keeps its own. */
+    private val shownDrift = FloatArray(N)
+    private var shownDriftVersion = -1
+    private var shownDriftOn = false
     private val scan = FloatArray(N)
     private val counts = FloatArray(N)
     private val temps = FloatArray(N)
@@ -216,6 +225,8 @@ class Engine(
     private val coarse = IntArray(1024)
     private var fps = 0f
     private var lastFrameTs = 0L
+    /** Counts the pictures that were held back for a calibration. */
+    private var held = 0
 
     /** The profile for one camera and gain, looked up again only when something changed. */
     private inner class ActiveFlat {
@@ -248,7 +259,7 @@ class Engine(
     fun offer(frame: ShortArray, timestampMs: Long, flags: Int) {
         val calibrating = flags and FrameSink.CALIBRATING != 0
         if (_calibrating.value != calibrating) _calibrating.value = calibrating
-        if (calibrating) return // hold the last good picture
+        if (calibrating) { held++; return } // hold the last good picture
         if (!plausible(frame)) { diag.badContent++; return }
         val high = flags and FrameSink.LOW_GAIN == 0
         highGain = high
@@ -263,6 +274,7 @@ class Engine(
             pendingHigh = high
             pendingTime = timestampMs
             pendingGeneration = generation
+            pendingGap = held
             hasPending = true
             lock.notify()
         }
@@ -332,6 +344,7 @@ class Engine(
             var high = true
             var gen = 0
             var time = 0L
+            var gap = 0
             var asked = false
             synchronized(lock) {
                 while (!(dirty && haveFrame) && !hasPending) lock.wait()
@@ -340,6 +353,7 @@ class Engine(
                     high = pendingHigh
                     time = pendingTime
                     gen = pendingGeneration
+                    gap = pendingGap
                     hasPending = false
                     arrived = true
                 }
@@ -357,6 +371,7 @@ class Engine(
                     if (gen != frameGeneration) forget(gen)
                     if (s !== paramsFor) { paramsFor = s; params = s.radiometric() }
                     lut.update(params)
+                    if (correctShading) drift.frame(raw, time, high, gap, serial(), s.driftCompensation)
                     rawTap?.invoke(raw, high)
                     if (guard(s, now, high, gen)) show = true
                     // The limit only skips the picture. A photo and the calibration get every frame.
@@ -370,7 +385,8 @@ class Engine(
                 }
                 if (fresh) {
                     // Another gain or a long pause: the memory of the filters shows something else.
-                    if (high != frameHigh) resetFilters() else if (now - lastFilter > 500) temporal.reset()
+                    if (high != frameHigh) resetFilters() else if (now - lastFilter > 500 || gap != frameGap) temporal.reset()
+                    frameGap = gap
                     frameHigh = high
                     steps = if (lastFilter == 0L || s.frameRate >= FRAME_RATES[0]) 1 else ((now - lastFilter) / 40f).roundToInt().coerceIn(1, 12)
                     lastFilter = now
@@ -378,6 +394,10 @@ class Engine(
                     diag.shown = shownRate.fps
                     noise.add(raw)
                     temporal.add(raw, if (s.optimise) s.denoise else 0, steps)
+                    if (drift.version != shownDriftVersion) {
+                        shownDriftVersion = drift.version
+                        shownDriftOn = drift.field?.copyInto(shownDrift) != null
+                    }
                 }
                 if (show) { process(s, now, fresh, frameHigh, frameGeneration); shown = true }
             } catch (e: Exception) {
@@ -397,6 +417,7 @@ class Engine(
         resetFilters()
         alarmHigh.reset(); alarmLow.reset(); burn.reset()
         pacer.reset(); shownRate.reset()
+        drift.reset()
         trendOpen = true
     }
 
@@ -414,6 +435,7 @@ class Engine(
             scan[i] = v.toFloat()
             if (v > rawMax && (mask == null || !mask[i])) rawMax = v
         }
+        if (correctShading) drift.field?.let { d -> for (i in 0 until N) scan[i] -= d[i] }
         if (f != null && s.flat.on) f.apply(scan, scan, s.flat.strength)
         if (f != null && mask != null) repair.apply(scan, f.defects, mask)
 
@@ -472,6 +494,7 @@ class Engine(
     private fun process(s: Settings, now: Long, fresh: Boolean, high: Boolean, gen: Int) {
         temporal.out.copyInto(counts)
         if (correctShading) {
+            if (shownDriftOn) for (i in 0 until N) counts[i] -= shownDrift[i]
             val f = frameFlat.get(s, serial(), high)
             if (f != null) {
                 if (s.flat.on && !bypassFlat) f.apply(counts, counts, s.flat.strength)

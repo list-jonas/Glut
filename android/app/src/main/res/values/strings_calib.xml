@@ -35,7 +35,7 @@
     <string name="calib_now">Calibrate now</string>
     <string name="calib_refused">The camera did not confirm the calibration. If the picture did not freeze briefly, unplug the camera and plug it in again.</string>
     <string name="calib_auto">Auto shutter</string>
-    <string name="calib_auto_text">Calibrates on its own when time is up or the sensor has warmed or cooled.</string>
+    <string name="calib_auto_text">Calibrates on its own. More often while the sensor is still warming up, less often once it is stable.</string>
     <string name="calib_auto_off_title">Auto shutter is off</string>
     <string name="calib_auto_off_text">Readings slowly drift by several degrees, especially in the first minutes. Calibrate by hand before every important measurement.</string>
     <string name="calib_max">At the latest after</string>
@@ -95,7 +95,7 @@
     <string name="calib_alignment_done">Adjusted by you</string>
     <string name="calib_reset">Reset calibration</string>
     <string name="calib_reset_footer">All other settings stay as they are.</string>
-    <string name="calib_reset_text">Deletes all surface profiles, the temperature correction and the picture alignment, and returns the shutter settings to their defaults. This cannot be undone.</string>
+    <string name="calib_reset_text">Deletes all surface profiles, the learned drift, the temperature correction and the picture alignment, and returns the shutter settings to their defaults. This cannot be undone.</string>
     <string name="calib_wizard">Create surface profile</string>
     <string name="calib_step">Step %1$d of %2$d</string>
     <string name="calib_step_second">Second temperature · step %1$d of %2$d</string>
@@ -248,4 +248,18 @@
     <string name="calib_rotate_right">Turn right</string>
     <string name="calib_unsaved_title">Profile not saved</string>
     <string name="calib_unsaved_text">“%1$s” could not be written and only works until Glut is closed. Free some storage and try again.</string>
+    <string name="calib_comp">Drift compensation</string>
+    <string name="calib_comp_text">Subtracts the drift that is to be expected since the last calibration, from picture and readings.</string>
+    <string name="calib_comp_footer">Glut compares the pictures just before and just after each calibration and learns how this camera drifts. This works only while camera and scene stand still at that moment, so put the camera down for a few minutes after plugging in.</string>
+    <string name="calib_comp_state">State</string>
+    <string name="calib_comp_learning">learning, %1$d of %2$d</string>
+    <string name="calib_comp_unsure">learning, no clear pattern yet</string>
+    <string name="calib_comp_active">active</string>
+    <string name="calib_comp_off">paused</string>
+    <string name="calib_comp_off_text">The last prediction was wrong, so nothing is subtracted until the predictions are right again.</string>
+    <string name="calib_comp_last">Last measured drift, without and with compensation</string>
+    <string name="calib_comp_moved">Nothing was learned from the last calibration, because something moved.</string>
+    <string name="calib_comp_reset">Reset learned drift</string>
+    <string name="calib_comp_reset_text">Forgets how the connected camera drifts. Glut then learns it again.</string>
+    <string name="calib_comp_reset_all">Forgets how all your cameras drift. Glut then learns it again.</string>
 </resources>

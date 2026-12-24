@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ShutterState(
     /** false on sources without commands. */
@@ -24,15 +25,17 @@ data class ShutterState(
     /** null = not known yet, true = the camera confirmed the schedule, false = the app runs it. */
     val byCamera: Boolean? = null,
     val sinceS: Int? = null,
-    /** Seconds until the maximum interval ends. */
+    /** Seconds until the interval ends. */
     val nextS: Int? = null,
+    /** The present interval between the user's minimum and maximum. */
+    val intervalS: Int? = null,
     val driftC: Float? = null,
     val closed: Boolean = false,
     val suspended: Boolean = false,
 )
 
 /** Shutter calibration, its automatic schedule, and the sensor gain. */
-class Shutter(private val store: SettingsStore, private val engine: Engine, private val diag: Diagnostics, private val scope: CoroutineScope) {
+class Shutter(private val store: SettingsStore, private val engine: Engine, private val diag: Diagnostics, private val scope: CoroutineScope, private val now: () -> Long = { SystemClock.elapsedRealtime() }) {
     private val _state = MutableStateFlow(ShutterState())
     val state: StateFlow<ShutterState> = _state
 
@@ -49,6 +52,10 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
     @Volatile private var gainPending = 0L
     @Volatile private var gainWhileClosed = false
     private var lastVtemp = 0L
+    /** The interval the camera has got, and when. */
+    @Volatile private var sentS = 0
+    @Volatile private var sentAt = 0L
+    private val order = AtomicInteger()
 
     init {
         scope.launch { store.state.map { it.autoShutter }.distinctUntilChanged().collect { configure() } }
@@ -65,8 +72,6 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         }
     }
 
-    private fun now() = SystemClock.elapsedRealtime()
-
     /** Called when pictures arrive from a new source. */
     fun attach(c: CameraControl?) {
         control = c
@@ -74,6 +79,7 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         gain.reset()
         lastVtemp = 0
         scheduler = AutoShutterScheduler(now())
+        engine.drift.connected(closed)
         if (c != null) {
             if (closed) c.setShutterClosed(true) { tick() }
             // Always set the gain explicitly: the camera keeps the one from before a reconnect.
@@ -91,12 +97,18 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         _state.value = ShutterState(auto = store.value.autoShutter.on)
     }
 
+    /** Every calibration the app asks for goes through here: the drift compensation starts again from zero with it. */
+    private fun calibrate(c: CameraControl, done: (Boolean) -> Unit) {
+        engine.drift.nucStarted()
+        c.nuc { ok -> engine.drift.nucDone(ok); done(ok) }
+    }
+
     /** Manual or scheduled calibration. */
     fun nuc() {
         val c = control ?: return
         if (closed) return
         nucRunning = now()
-        c.nuc { ok ->
+        calibrate(c) { ok ->
             nucRunning = 0
             // A failed one also restarts the interval: hammering a camera that refuses helps nobody.
             scheduler.onNuc(now())
@@ -111,7 +123,7 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         if (closed) return done(false)
         val once = AtomicBoolean()
         fun answer(ok: Boolean) { if (once.compareAndSet(false, true)) done(ok) }
-        c.nuc { ok -> scheduler.onNuc(now()); answer(ok) }
+        calibrate(c) { ok -> scheduler.onNuc(now()); answer(ok) }
         // The source may disappear with the command still queued.
         scope.launch { delay(8000); answer(false) }
     }
@@ -120,7 +132,8 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         // A resting camera learns about it when it wakes up.
         val c = control ?: run { if (!v) closed = false; return }
         closed = v
-        c.setShutterClosed(v) { tick() }
+        if (v) engine.drift.shutterClosed(true)
+        c.setShutterClosed(v) { if (!v && !closed) engine.drift.shutterClosed(false); tick() }
         if (!v) {
             scheduler.onNuc(now())
             if (gainWhileClosed) { gainWhileClosed = false; switchGain(store.value.rangeMode != RangeMode.WIDE) }
@@ -142,7 +155,11 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         scheduler.suspended = suspended
         val c = control ?: return tick()
         byCamera = null
-        c.setAutoShutter(if (suspended) cfg.copy(on = false) else cfg) { ok ->
+        val n = order.incrementAndGet()
+        val s = scheduler.intervalS(now())
+        sentS = s; sentAt = now()
+        c.setAutoShutter(if (suspended) cfg.copy(on = false) else cfg.copy(maxS = s)) { ok ->
+            if (n != order.get()) return@setAutoShutter // a newer order is on its way
             byCamera = ok
             diag.shutterMode = when {
                 !cfg.on -> "off"
@@ -151,6 +168,21 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
             }
             tick()
         }
+    }
+
+    /**
+     * The camera runs the schedule: give it the present interval. A shorter one at once, a longer one only right
+     * after a calibration, in case the camera starts counting again.
+     */
+    private fun adapt(t: Long) {
+        val cfg = scheduler.config
+        if (byCamera != true || !cfg.on || suspended || closed || t - sentAt < REWRITE_MS) return
+        val want = scheduler.intervalS(t)
+        val since = t - scheduler.lastNucMs
+        val sooner = want * 4 <= sentS * 3 && since + want * 1000L < sentS * 1000L
+        val later = since < 10_000 && (want * 3 >= sentS * 4 || want == cfg.maxS && sentS < want)
+        // Shortly after a calibration nothing is lost by the smaller steps either.
+        if (sooner || later || since < 10_000 && want * 4 <= sentS * 3) configure()
     }
 
     private fun applyRangeMode() {
@@ -167,7 +199,7 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         if (closed) { gainWhileClosed = true; return }
         gainPending = now()
         c.setGain(high) { ok ->
-            if (ok) { if (!closed) c.nuc { scheduler.onNuc(now()) } } else diag.log("gain change not confirmed")
+            if (ok) { if (!closed) calibrate(c) { scheduler.onNuc(now()) } } else diag.log("gain change not confirmed")
         }
     }
 
@@ -176,31 +208,35 @@ class Shutter(private val store: SettingsStore, private val engine: Engine, priv
         gain.update(now(), high, above, max)?.let(::switchGain)
     }
 
-    private fun tick() {
+    internal fun tick() {
         val c = control
         val cfg = store.value.autoShutter
         if (c == null) { _state.value = ShutterState(auto = cfg.on); return }
         val t = now()
         if (t - lastVtemp >= VTEMP_POLL_MS) {
             lastVtemp = t
-            c.readVtemp { v -> if (v != null) scheduler.onVtemp(v) }
+            c.readVtemp { v -> if (v != null) { scheduler.onVtemp(v, now()); engine.drift.vtemp(v) } }
         }
         val s = scheduler
+        adapt(t)
+        val interval = s.intervalS(t)
         // While the camera's answer is outstanding (null) nobody else calibrates.
         if (byCamera == false && !closed && nucRunning == 0L && s.due(t)) {
-            diag.log("auto shutter: ${if (s.driftC() >= cfg.driftC) "drift %.2f °C".format(s.driftC()) else "maximum interval"}")
+            diag.log("auto shutter: ${if (s.driftC() >= cfg.driftC) "drift %.2f °C".format(s.driftC()) else "interval of $interval s"}")
             nuc()
         }
         if (nucRunning != 0L && t - nucRunning > 15_000) nucRunning = 0 // the source went away in between
         val since = ((t - s.lastNucMs) / 1000).toInt()
         _state.value = ShutterState(
             available = true, auto = cfg.on, byCamera = byCamera, sinceS = since,
-            nextS = if (cfg.on && !suspended) (cfg.maxS - since).coerceAtLeast(0) else null,
+            nextS = if (cfg.on && !suspended) ((if (byCamera == true) sentS else interval) - since).coerceAtLeast(0) else null,
+            intervalS = if (byCamera == true) sentS else interval,
             driftC = s.driftC(), closed = closed, suspended = suspended,
         )
     }
 
     companion object {
         const val VTEMP_POLL_MS = 5000L
+        const val REWRITE_MS = 30_000L
     }
 }

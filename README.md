@@ -6,7 +6,8 @@ No accounts, no ads, no internet use. Not an official product.
 - Live picture with palettes, isotherm, alarms and measuring tools
 - Combined views with the phone camera: outlines, blend, hotspot, picture in picture, side by side, slider
 - Photos keep all thermal data (`.glut`) and stay editable; video, PDF and CSV export
-- Shutter control, surface compensation, temperature correction, camera pause
+- Shutter control that calibrates more often while the sensor warms up, learned drift compensation in between
+- Surface compensation, temperature correction, camera pause
 - English and German, Android 8.0 or later
 
 The behaviour is described in [docs/SPEC.md](docs/SPEC.md). The iOS app and the network bridge mentioned there do not exist.

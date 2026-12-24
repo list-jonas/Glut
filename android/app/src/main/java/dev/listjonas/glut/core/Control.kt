@@ -11,9 +11,12 @@ const val VTEMP_PER_C = 36f
 
 /**
  * The app's own auto shutter, used when the camera does not take over the settings.
- * Fires at the maximum interval or on sensor drift, never inside the minimum interval.
+ * Fires when the interval ends or on sensor drift, never inside the minimum interval.
+ * The interval is short while the sensor temperature moves and grows to the maximum once it is stable;
+ * the camera's registers get the same value.
  */
-class AutoShutterScheduler(startMs: Long) {
+class AutoShutterScheduler(private val startMs: Long) {
+    private val track = VtempTrack()
     var config = AutoShutterConfig()
     var suspended = false
     var lastNucMs = startMs
@@ -26,7 +29,8 @@ class AutoShutterScheduler(startMs: Long) {
         vtempAtNuc = null // taken from the first reading after calibration
     }
 
-    fun onVtemp(v: Int) {
+    fun onVtemp(v: Int, nowMs: Long) {
+        track.add(nowMs, v)
         vtemp = v
         if (vtempAtNuc == null) vtempAtNuc = v
     }
@@ -37,12 +41,28 @@ class AutoShutterScheduler(startMs: Long) {
         return abs(a - b) / VTEMP_PER_C
     }
 
+    /** Seconds between two calibrations at the present pace of the sensor, from the minimum to the maximum. */
+    fun intervalS(nowMs: Long): Int {
+        val c = config
+        if (c.maxS <= c.minS) return c.maxS
+        val pace = track.slope(nowMs)?.let { abs(it) / VTEMP_PER_C }
+        val s = if (pace != null) LEAD * c.driftC / maxOf(pace, 1e-6f)
+        // The temperature cannot be read (yet): warm for two minutes, then calmer over the next eight.
+        else c.minS + (c.maxS - c.minS) * ((nowMs - startMs - 120_000) / 480_000f)
+        return s.coerceIn(c.minS.toFloat(), c.maxS.toFloat()).toInt()
+    }
+
     fun due(nowMs: Long): Boolean {
         val c = config
         if (!c.on || suspended) return false
         val elapsed = nowMs - lastNucMs
         if (elapsed < c.minS * 1000L) return false
-        return elapsed >= c.maxS * 1000L || driftC() >= c.driftC
+        return elapsed >= intervalS(nowMs) * 1000L || driftC() >= c.driftC
+    }
+
+    private companion object {
+        /** Calibrates after this part of the drift limit, before it is reached. */
+        const val LEAD = 0.5f
     }
 }
 

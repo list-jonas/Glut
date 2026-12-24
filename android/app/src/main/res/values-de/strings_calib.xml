@@ -35,7 +35,7 @@
     <string name="calib_now">Jetzt abgleichen</string>
     <string name="calib_refused">Die Kamera hat den Abgleich nicht bestätigt. Wenn das Bild nicht kurz stehen geblieben ist, zieh die Kamera ab und steck sie neu an.</string>
     <string name="calib_auto">Automatischer Verschluss</string>
-    <string name="calib_auto_text">Gleicht selbstständig ab, wenn die Zeit um ist oder sich der Sensor erwärmt oder abgekühlt hat.</string>
+    <string name="calib_auto_text">Gleicht selbstständig ab. Öfter, solange sich der Sensor noch erwärmt, seltener, sobald er stabil ist.</string>
     <string name="calib_auto_off_title">Automatischer Verschluss ist aus</string>
     <string name="calib_auto_off_text">Die Messwerte wandern mit der Zeit um mehrere Grad, vor allem in den ersten Minuten. Gleiche vor jeder wichtigen Messung von Hand ab.</string>
     <string name="calib_max">Spätestens nach</string>
@@ -95,7 +95,7 @@
     <string name="calib_alignment_done">Von dir angepasst</string>
     <string name="calib_reset">Kalibrierung zurücksetzen</string>
     <string name="calib_reset_footer">Alle anderen Einstellungen bleiben, wie sie sind.</string>
-    <string name="calib_reset_text">Löscht alle Oberflächenprofile, die Temperaturkorrektur und die Bildausrichtung und setzt die Verschlusseinstellungen auf den Standard. Das lässt sich nicht rückgängig machen.</string>
+    <string name="calib_reset_text">Löscht alle Oberflächenprofile, die gelernte Drift, die Temperaturkorrektur und die Bildausrichtung und setzt die Verschlusseinstellungen auf den Standard. Das lässt sich nicht rückgängig machen.</string>
     <string name="calib_wizard">Oberflächenprofil erstellen</string>
     <string name="calib_step">Schritt %1$d von %2$d</string>
     <string name="calib_step_second">Zweite Temperatur · Schritt %1$d von %2$d</string>
@@ -248,4 +248,18 @@
     <string name="calib_rotate_right">Nach rechts drehen</string>
     <string name="calib_unsaved_title">Profil nicht gespeichert</string>
     <string name="calib_unsaved_text">„%1$s“ konnte nicht geschrieben werden und gilt nur, bis Glut beendet wird. Schaffe Speicherplatz und versuche es erneut.</string>
+    <string name="calib_comp">Driftausgleich</string>
+    <string name="calib_comp_text">Zieht die Drift ab, die seit dem letzten Abgleich zu erwarten ist, im Bild und bei den Messwerten.</string>
+    <string name="calib_comp_footer">Glut vergleicht die Bilder kurz vor und kurz nach jedem Abgleich und lernt so, wie diese Kamera driftet. Das klappt nur, wenn Kamera und Motiv in diesem Moment stillstehen. Leg die Kamera nach dem Anstecken deshalb ein paar Minuten ruhig hin.</string>
+    <string name="calib_comp_state">Zustand</string>
+    <string name="calib_comp_learning">lernt, %1$d von %2$d</string>
+    <string name="calib_comp_unsure">lernt, noch kein klares Muster</string>
+    <string name="calib_comp_active">aktiv</string>
+    <string name="calib_comp_off">pausiert</string>
+    <string name="calib_comp_off_text">Die letzte Vorhersage war falsch. Bis die Vorhersagen wieder stimmen, wird nichts abgezogen.</string>
+    <string name="calib_comp_last">Zuletzt gemessene Drift, ohne und mit Ausgleich</string>
+    <string name="calib_comp_moved">Aus dem letzten Abgleich wurde nichts gelernt, weil sich etwas bewegt hat.</string>
+    <string name="calib_comp_reset">Gelernte Drift zurücksetzen</string>
+    <string name="calib_comp_reset_text">Vergisst, wie die verbundene Kamera driftet. Glut lernt es danach neu.</string>
+    <string name="calib_comp_reset_all">Vergisst, wie alle deine Kameras driften. Glut lernt es danach neu.</string>
 </resources>

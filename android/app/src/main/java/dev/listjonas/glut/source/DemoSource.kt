@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -22,6 +23,13 @@ import kotlin.math.sqrt
 
 /** Where things are in the demo scene at a moment, shared with the drawn visible picture. */
 object DemoScene {
+    /** Seconds on the clock of the scene: it moves for 20 s and rests for 20 s, so that some calibrations see a still picture. */
+    fun time(s: Float): Float {
+        val k = floor(s / 40f)
+        val u = min(s - k * 40f, 20f)
+        return k * 20f + u - 20f / TAU * sin(TAU * u / 20f)
+    }
+    private const val TAU = 6.2831855f
     fun handX(t: Float) = 70f + 14f * sin(t * 0.55f)
     fun handY(t: Float) = 118f + 7f * sin(t * 0.83f)
     /** finger: root offset x/y, tip offset x/y, radius – relative to the palm centre */
@@ -38,7 +46,15 @@ object DemoScene {
     val BOARD = floatArrayOf(164f, 142f, 82f, 42f)
 }
 
-/** Synthetic scene between 18 and 90 °C with noise, fixed sensor shading and a slow drift that the shutter removes. */
+/** A cold camera after plugging in: the sensor warms by 8 °C, and offset and corners drift with it and with time. All in °C. */
+object DemoDrift {
+    fun sensorC(s: Float) = 8f * (1f - exp(-s / 400f))
+    fun offset(warmer: Float, seconds: Float) = 0.5f * warmer + 0.1f * min(seconds, 600f) / 60f
+    fun cornerAmp(warmer: Float, seconds: Float) = 0.45f * warmer + 0.05f * min(seconds, 600f) / 60f
+    fun corner(x: Int, y: Int): Float { val dx = (x - 118f) / 128f; val dy = (y - 100f) / 96f; val r2 = (dx * dx + dy * dy) / 2f; return r2 * r2 }
+}
+
+/** Synthetic scene between 18 and 90 °C with noise, fixed sensor shading and the drift of a sensor that warms up, which the shutter removes. */
 class DemoSource(private val diag: Diagnostics) : FrameSource {
     override val kind = SourceKind.DEMO
     override val name = "Demo"
@@ -54,8 +70,8 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
     @Volatile private var closed = false
     @Volatile private var lowGain = false
     @Volatile private var holdUntil = 0L
-    @Volatile private var lastNuc = SystemClock.elapsedRealtime()
     val started = SystemClock.elapsedRealtime()
+    @Volatile private var lastNuc = started
     private var worker: Thread? = null
     private val queue = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "glut-demo-cmd").apply { isDaemon = true } }
 
@@ -89,18 +105,21 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
             still[i] = kelvinCounts(stillScene(x, y))
         }
         val out = ShortArray(N)
-        val drift = FloatArray(N) { i -> val dx = (i % W - 200f) / 256f; val dy = (i / W - 30f) / 192f; exp(-(dx * dx + dy * dy) * 3f) }
+        val corners = FloatArray(N) { i -> DemoDrift.corner(i % W, i / W) }
         var next = SystemClock.elapsedRealtime()
         var frames = 0
         while (running) {
             val now = SystemClock.elapsedRealtime()
-            val t = (now - started) / 1000f
-            val driftAmp = min(0.8f, (now - lastNuc) / 240_000f) * COUNTS_PER_K
+            val t = DemoScene.time((now - started) / 1000f)
+            val nuc = lastNuc
+            val warmer = DemoDrift.sensorC((now - started) / 1000f) - DemoDrift.sensorC((nuc - started) / 1000f)
+            val driftOffset = DemoDrift.offset(warmer, (now - nuc) / 1000f) * COUNTS_PER_K
+            val driftCorner = DemoDrift.cornerAmp(warmer, (now - nuc) / 1000f) * COUNTS_PER_K
             val uniform = if (closed) 31f else when (cover) { Cover.COOL -> 24.5f; Cover.WARM -> 41.5f; Cover.NONE -> 0f }
             val off = rnd.nextInt(1 shl 16)
             if (uniform > 0f) {
                 val c = kelvinCounts(uniform)
-                for (i in 0 until N) out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + drift[i] * driftAmp + noise[(i + off) and 0xFFFF])
+                for (i in 0 until N) out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + driftOffset + corners[i] * driftCorner + noise[(i + off) and 0xFFFF])
             } else {
                 val hx = DemoScene.handX(t)
                 val hy = DemoScene.handY(t)
@@ -114,7 +133,7 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
                         val h = hand(x - hx, y - hy)
                         if (h > 0f) c += (kelvinCounts(HAND_C + 1.6f * min(1f, h * 0.12f) - (if (y - hy < -30) 1.8f * (-(y - hy) - 30) / 40f else 0f)) - c) * min(1f, h)
                     }
-                    out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + drift[i] * driftAmp + noise[(i + off) and 0xFFFF])
+                    out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + driftOffset + corners[i] * driftCorner + noise[(i + off) and 0xFFFF])
                 }
                 steam(out, t)
             }
@@ -216,8 +235,7 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
         }
 
         override fun readVtemp(done: (Int?) -> Unit) = run("vtemp") {
-            val s = (SystemClock.elapsedRealtime() - started) / 1000f
-            val v = (7000 + 6f * VTEMP_PER_C * (1f - exp(-s / 600f))).toInt()
+            val v = (7000 + VTEMP_PER_C * DemoDrift.sensorC((SystemClock.elapsedRealtime() - started) / 1000f)).toInt()
             diag.vtemp = v
             done(v)
         }
