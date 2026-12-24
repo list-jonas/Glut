@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(glutusb C)
+set(CMAKE_C_STANDARD 11)
+add_library(glutusb SHARED usb_stream.c)
+target_compile_options(glutusb PRIVATE -O2 -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_libraries(glutusb log)
+target_link_options(glutusb PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections)

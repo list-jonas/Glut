@@ -1,0 +1,14 @@
+# Compiled ahead of time on installation: start-up, the picture pipeline and the live screen.
+# H = hot, S = start-up, P = right after start-up.
+Ldev/listjonas/glut/**;
+HSPLdev/listjonas/glut/*;->**(**)**
+HSPLdev/listjonas/glut/core/**->**(**)**
+HSPLdev/listjonas/glut/data/**->**(**)**
+HSPLdev/listjonas/glut/engine/**->**(**)**
+HSPLdev/listjonas/glut/gl/**->**(**)**
+HSPLdev/listjonas/glut/source/**->**(**)**
+HSPLdev/listjonas/glut/ui/*;->**(**)**
+HSPLdev/listjonas/glut/ui/live/**->**(**)**
+HPLdev/listjonas/glut/media/**->**(**)**
+PLdev/listjonas/glut/ui/settings/**->**(**)**
+PLdev/listjonas/glut/ui/gallery/**->**(**)**
