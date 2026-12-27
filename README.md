@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/banner.webp" alt="Glut, a thermal camera app for the P2 Pro on Android" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.webp">
+    <img src="docs/images/banner-light.webp" alt="Glut, a thermal camera app for the P2 Pro on Android" width="100%">
+  </picture>
 </p>
 
 <p align="center">
