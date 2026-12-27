@@ -1,6 +1,8 @@
 package dev.listjonas.glut.source
 
+import android.content.res.Resources
 import android.os.SystemClock
+import dev.listjonas.glut.R
 import dev.listjonas.glut.core.AutoShutterConfig
 import dev.listjonas.glut.core.COUNTS_PER_K
 import dev.listjonas.glut.core.H
@@ -15,13 +17,11 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
-/** Where things are in the demo scene at a moment, shared with the drawn visible picture. */
+/** A house on a winter evening. The same geometry was rendered as temperatures and as a photo; both sway together. */
 object DemoScene {
     /** Seconds on the clock of the scene: it moves for 20 s and rests for 20 s, so that some calibrations see a still picture. */
     fun time(s: Float): Float {
@@ -30,20 +30,20 @@ object DemoScene {
         return k * 20f + u - 20f / TAU * sin(TAU * u / 20f)
     }
     private const val TAU = 6.2831855f
-    fun handX(t: Float) = 70f + 14f * sin(t * 0.55f)
-    fun handY(t: Float) = 118f + 7f * sin(t * 0.83f)
-    /** finger: root offset x/y, tip offset x/y, radius – relative to the palm centre */
-    val FINGERS = arrayOf(
-        floatArrayOf(-24f, 4f, -46f, -16f, 7.5f), floatArrayOf(-15f, -18f, -22f, -58f, 6.2f),
-        floatArrayOf(-3f, -22f, -4f, -68f, 6.4f), floatArrayOf(9f, -20f, 13f, -61f, 6.0f), floatArrayOf(19f, -13f, 29f, -44f, 5.2f),
-    )
-    const val PALM_R = 24f
-    const val CUP_X = 172f
-    const val CUP_TOP = 62f
-    const val CUP_BOTTOM = 128f
-    /** chips on the board: x, y, w, h, °C above board */
-    val CHIPS = arrayOf(floatArrayOf(196f, 156f, 20f, 16f, 46f), floatArrayOf(224f, 150f, 12f, 10f, 24f), floatArrayOf(178f, 160f, 9f, 14f, 12f), floatArrayOf(224f, 168f, 14f, 7f, 16f))
-    val BOARD = floatArrayOf(164f, 142f, 82f, 42f)
+    /** The rendered scene is larger than the picture, so that the view can sway like a phone held in the hand. In thermal pixels. */
+    const val PLATE_W = 340
+    const val PLATE_H = 255
+    /** Corner of the thermal picture on the plate. */
+    fun left(t: Float) = (PLATE_W - W) / 2f + 5f * sin(t * 0.5f)
+    fun top(t: Float) = (PLATE_H - H) / 2f + 3f * sin(t * 0.77f)
+    const val CHIMNEY_X = 160f
+    const val CHIMNEY_Y = 55f
+
+    /** Temperatures at twice the resolution of the sensor, in counts. Rendered by tools/demo-scene. */
+    fun plate(res: Resources): FloatArray = res.openRawResource(R.raw.demo_thermal).use { s ->
+        val b = s.readBytes()
+        FloatArray(PLATE_W * PLATE_H * 4) { i -> ((b[2 * i].toInt() and 0xFF) or ((b[2 * i + 1].toInt() and 0xFF) shl 8)) * 0.01f * COUNTS_PER_K }
+    }
 }
 
 /** A cold camera after plugging in: the sensor warms by 8 °C, and offset and corners drift with it and with time. All in °C. */
@@ -54,8 +54,8 @@ object DemoDrift {
     fun corner(x: Int, y: Int): Float { val dx = (x - 118f) / 128f; val dy = (y - 100f) / 96f; val r2 = (dx * dx + dy * dy) / 2f; return r2 * r2 }
 }
 
-/** Synthetic scene between 18 and 90 °C with noise, fixed sensor shading and the drift of a sensor that warms up, which the shutter removes. */
-class DemoSource(private val diag: Diagnostics) : FrameSource {
+/** Synthetic scene between −11 and 56 °C with noise, fixed sensor shading and the drift of a sensor that warms up, which the shutter removes. */
+class DemoSource(private val res: Resources, private val diag: Diagnostics) : FrameSource {
     override val kind = SourceKind.DEMO
     override val name = "Demo"
     override val serial = "DEMO-0001"
@@ -94,7 +94,7 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
         val shading = FloatArray(N)
         val response = FloatArray(N)
         val column = FloatArray(W) { (rnd.nextGaussian() * 0.09).toFloat() }
-        val still = FloatArray(N)
+        val plate = DemoScene.plate(res)
         for (y in 0 until H) for (x in 0 until W) {
             val i = y * W + x
             val dx = (x - 128f) / 128f
@@ -102,7 +102,6 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
             val r2 = (dx * dx + dy * dy) / 2f
             shading[i] = (1.7f * r2 * r2 + 0.5f * r2 + column[x] + (rnd.nextGaussian() * 0.05).toFloat()) * COUNTS_PER_K
             response[i] = (1.0 + rnd.nextGaussian() * 0.002).toFloat()
-            still[i] = kelvinCounts(stillScene(x, y))
         }
         val out = ShortArray(N)
         val corners = FloatArray(N) { i -> DemoDrift.corner(i % W, i / W) }
@@ -121,21 +120,18 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
                 val c = kelvinCounts(uniform)
                 for (i in 0 until N) out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + driftOffset + corners[i] * driftCorner + noise[(i + off) and 0xFFFF])
             } else {
-                val hx = DemoScene.handX(t)
-                val hy = DemoScene.handY(t)
-                val x0 = (hx - 56).toInt(); val x1 = (hx + 40).toInt(); val y0 = (hy - 78).toInt()
-                val chip = 4f * sin(t * 0.4f) * COUNTS_PER_K
+                val w = DemoScene.PLATE_W * 2
+                val u = DemoScene.left(t) * 2f + 0.5f
+                val v = DemoScene.top(t) * 2f + 0.5f
+                val x0 = u.toInt(); val y0 = v.toInt()
+                val fx = u - x0; val fy = v - y0
                 for (y in 0 until H) for (x in 0 until W) {
                     val i = y * W + x
-                    var c = still[i]
-                    if (c > CHIP_LIMIT && y > 140) c += chip
-                    if (y >= y0 && x in x0..x1) {
-                        val h = hand(x - hx, y - hy)
-                        if (h > 0f) c += (kelvinCounts(HAND_C + 1.6f * min(1f, h * 0.12f) - (if (y - hy < -30) 1.8f * (-(y - hy) - 30) / 40f else 0f)) - c) * min(1f, h)
-                    }
+                    val p = (y0 + 2 * y) * w + x0 + 2 * x
+                    val c = (plate[p] * (1f - fx) + plate[p + 1] * fx) * (1f - fy) + (plate[p + w] * (1f - fx) + plate[p + w + 1] * fx) * fy
                     out[i] = clamp(c + (c - REF) * (response[i] - 1f) + shading[i] + driftOffset + corners[i] * driftCorner + noise[(i + off) and 0xFFFF])
                 }
-                steam(out, t)
+                smoke(out, t)
             }
             var flags = if (lowGain) FrameSink.LOW_GAIN else 0
             if (now < holdUntil) flags = flags or FrameSink.CALIBRATING
@@ -152,60 +148,20 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
 
     private fun kelvinCounts(c: Float) = (c + KELVIN.toFloat()) * COUNTS_PER_K
 
-    private fun stillScene(x: Int, y: Int): Float {
-        var t = 21.2f + 1.6f * y / H + 0.5f * sin(x * 0.02f) // wall, a little warmer at the bottom
-        if (y > 134) t = 20.0f + 0.4f * sin(x * 0.05f) // table
-        // reflection of the cup on the table
-        val cx = x - DemoScene.CUP_X
-        if (y in 134..150 && abs(cx) < 25) t += 3.5f * (1f - (y - 134) / 16f) * (1f - abs(cx) / 25f)
-        val top = DemoScene.CUP_TOP
-        val bottom = DemoScene.CUP_BOTTOM
-        val rx = 25f - 3f * (y - top) / (bottom - top)
-        if (y >= top && y <= bottom + 5 && abs(cx) < rx) {
-            val rim = sqrt(max(0f, 1f - (cx / rx) * (cx / rx)))
-            if (y < bottom + 5 * rim) t = 47f + 9f * rim + 5f * (y - top) / (bottom - top) - if (y < top + 14) 7f else 0f
-        }
-        val handle = hypot((x - DemoScene.CUP_X - 28f) / 1f, (y - 94f) / 1.4f)
-        if (handle in 8f..13f && x > DemoScene.CUP_X + 21) t = 38f
-        val ey = (y - top) / 6f
-        val ex = cx / 25f
-        if (ex * ex + ey * ey < 1f) t = 71f - 4f * (ex * ex + ey * ey) // hot liquid
-        val b = DemoScene.BOARD
-        if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) {
-            t = 31f
-            for (c in DemoScene.CHIPS) {
-                val dx = max(0f, max(c[0] - x, x - (c[0] + c[2])))
-                val dy = max(0f, max(c[1] - y, y - (c[1] + c[3])))
-                val d = hypot(dx, dy)
-                t = max(t, 31f + if (d == 0f) c[4] else c[4] * 0.45f * exp(-d / 5f))
-            }
-        }
-        return t
-    }
-
-    /** Distance into the hand in pixels, 0 outside. */
-    private fun hand(x: Float, y: Float): Float {
-        var d = DemoScene.PALM_R - hypot(x, y * 0.92f)
-        for (f in DemoScene.FINGERS) d = max(d, f[4] - segment(x, y, f[0], f[1], f[2], f[3]))
-        if (y > 0) d = max(d, 17f - abs(x + 1f)) // wrist
-        return max(0f, d)
-    }
-
-    private fun segment(x: Float, y: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
-        val vx = bx - ax; val vy = by - ay
-        val s = (((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)).coerceIn(0f, 1f)
-        return hypot(x - ax - vx * s, y - ay - vy * s)
-    }
-
-    private fun steam(out: ShortArray, t: Float) {
-        for (y in 14 until 56) {
-            val k = (56 - y) / 42f
-            val c = DemoScene.CUP_X + 7f * k * sin(y * 0.13f + t * 2.1f)
-            val w = 5f + 9f * k
-            for (x in max(0, (c - w).toInt())..min(W - 1, (c + w).toInt())) {
-                val f = 1f - abs(x - c) / w
+    /** Rises from the chimney and drifts off to the right. */
+    private fun smoke(out: ShortArray, t: Float) {
+        val x0 = DemoScene.CHIMNEY_X - DemoScene.left(t)
+        val y0 = DemoScene.CHIMNEY_Y - DemoScene.top(t)
+        for (x in max(0, (x0 - 4).toInt()) until min(W, (x0 + 74).toInt())) {
+            val d = max(0f, x - x0)
+            val k = d / 74f
+            val c = y0 - 13f * (1f - exp(-d / 16f)) - 0.05f * d + (0.5f + 2.6f * k) * sin(d * 0.16f - t * 1.7f)
+            val r = 2.4f + 8f * k
+            for (y in max(0, (c - r).toInt())..min(H - 1, (c + r).toInt())) {
+                val f = 1f - abs(y - c) / r
+                if (f <= 0f || (x < x0 && y > y0 - 1)) continue
                 val i = y * W + x
-                out[i] = ((out[i].toInt() and 0xFFFF) + (f * (1f - k) * 5f * COUNTS_PER_K).toInt()).toShort()
+                out[i] = clamp((out[i].toInt() and 0xFFFF) + f * f * (1f - k) * (1f - k) * (0.8f + 0.2f * sin(d * 0.4f - t * 3.1f)) * 7f * COUNTS_PER_K)
             }
         }
     }
@@ -242,8 +198,6 @@ class DemoSource(private val diag: Diagnostics) : FrameSource {
     }
 
     private companion object {
-        const val HAND_C = 32.4f
         val REF = (23f + KELVIN.toFloat()) * COUNTS_PER_K
-        val CHIP_LIMIT = (60f + KELVIN.toFloat()) * COUNTS_PER_K
     }
 }

@@ -3,13 +3,11 @@ package dev.listjonas.glut.media
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -21,6 +19,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.view.Surface
 import androidx.core.content.ContextCompat
+import dev.listjonas.glut.R
 import dev.listjonas.glut.core.THERMAL_HFOV
 import dev.listjonas.glut.core.THERMAL_VFOV
 import dev.listjonas.glut.gl.LiveGl
@@ -35,7 +34,7 @@ import kotlin.math.tan
 data class VisibleInfo(val lens: String, val tanX: Float, val tanY: Float, val drawn: Boolean = false, val front: Boolean = false)
 
 /**
- * The phone's own camera as the visible half of the fusion modes. For the demo a drawn picture of the
+ * The phone's own camera as the visible half of the fusion modes. For the demo a rendered photo of the
  * same scene takes its place, so every mode can be tried without a camera.
  */
 class VisibleCamera(private val app: Context, private val gl: LiveGl, private val diag: Diagnostics) {
@@ -220,56 +219,18 @@ class VisibleCamera(private val app: Context, private val gl: LiveGl, private va
         }
     }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var photo: Bitmap? = null
 
     private fun paintDemo(c: Canvas) {
+        val b = photo ?: BitmapFactory.decodeResource(app.resources, R.raw.demo_visible, BitmapFactory.Options().apply { inScaled = false }).also { photo = it }
         val t = DemoScene.time((SystemClock.elapsedRealtime() - demoStart()) / 1000f)
+        val k = c.width / 256f / MARGIN
         c.save()
         c.translate(c.width / 2f, c.height / 2f)
-        val k = c.width / 256f / MARGIN
         c.scale(k, k)
-        c.translate(-128f, -96f)
-        fun fill(color: Int) { paint.style = Paint.Style.FILL; paint.shader = null; paint.color = color }
-        fill(0xFFB9C0C4.toInt()); c.drawRect(-60f, -50f, 320f, 135f, paint)
-        paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.8f; paint.color = 0xFFA4ACB1.toInt()
-        for (x in -60..320 step 38) c.drawLine(x.toFloat(), -50f, x.toFloat(), 135f, paint)
-        for (y in -50..120 step 30) c.drawLine(-60f, y.toFloat(), 320f, y.toFloat(), paint)
-        fill(0xFF8A6243.toInt()); c.drawRect(-60f, 135f, 320f, 260f, paint)
-        paint.style = Paint.Style.STROKE; paint.color = 0xFF74502F.toInt()
-        for (y in 144..250 step 13) c.drawLine(-60f, y.toFloat(), 320f, y + 3f, paint)
-        // cup
-        val x = DemoScene.CUP_X
-        paint.color = 0xFFE8E4DA.toInt(); paint.strokeWidth = 5f
-        c.drawOval(RectF(x + 18, 80f, x + 40, 109f), paint)
-        path.reset(); path.moveTo(x - 25, DemoScene.CUP_TOP); path.lineTo(x - 22, DemoScene.CUP_BOTTOM); path.quadTo(x, 138f, x + 22, DemoScene.CUP_BOTTOM); path.lineTo(x + 25, DemoScene.CUP_TOP); path.close()
-        paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(x - 25, 0f, x + 25, 0f, 0xFFF6F3EA.toInt(), 0xFFB9B3A6.toInt(), Shader.TileMode.CLAMP)
-        c.drawPath(path, paint)
-        fill(0xFFF2EEE4.toInt()); c.drawOval(RectF(x - 25, 56f, x + 25, 68f), paint)
-        fill(0xFF3A2115.toInt()); c.drawOval(RectF(x - 22, 57.5f, x + 22, 67f), paint)
-        // board
-        val b = DemoScene.BOARD
-        fill(0xFF1F6B3C.toInt()); c.drawRect(b[0], b[1], b[0] + b[2], b[1] + b[3], paint)
-        paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.7f; paint.color = 0xFFC9A23A.toInt()
-        for (i in 0..8) c.drawLine(b[0] + 3, b[1] + 3 + i * 4.4f, b[0] + 30 + i * 6f, b[1] + 3 + i * 4.4f, paint)
-        for (q in DemoScene.CHIPS) { fill(0xFF17181A.toInt()); c.drawRect(q[0], q[1], q[0] + q[2], q[1] + q[3], paint); fill(Color.LTGRAY); c.drawCircle(q[0] + 2f, q[1] + 2f, 0.7f, paint) }
-        // hand
-        val hx = DemoScene.handX(t)
-        val hy = DemoScene.handY(t)
-        for (pass in 0..1) {
-            val grow = if (pass == 0) 1.2f else 0f
-            paint.color = if (pass == 0) 0xFF8E5A41.toInt() else 0xFFD79A78.toInt()
-            paint.shader = null
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.style = Paint.Style.STROKE
-            for (f in DemoScene.FINGERS) { paint.strokeWidth = 2 * (f[4] + grow); c.drawLine(hx + f[0], hy + f[1], hx + f[2], hy + f[3], paint) }
-            paint.style = Paint.Style.FILL
-            c.drawOval(RectF(hx - 24 - grow, hy - 26 - grow, hx + 24 + grow, hy + 26 + grow), paint)
-            c.drawRect(hx - 18 - grow, hy, hx + 16 + grow, 260f, paint)
-        }
-        paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.9f; paint.color = 0xFFB57858.toInt()
-        c.drawArc(RectF(hx - 14, hy - 12, hx + 20, hy + 22), 170f, 80f, false, paint)
+        c.translate(-128f - DemoScene.left(t), -96f - DemoScene.top(t))
+        c.drawBitmap(b, null, RectF(0f, 0f, DemoScene.PLATE_W.toFloat(), DemoScene.PLATE_H.toFloat()), paint)
         c.restore()
     }
 

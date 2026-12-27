@@ -50,7 +50,7 @@ On connect write neutral TPD values (distance 41 = 0.25 m, emissivity 128, trans
 
 1. **USB** – Android: own USB host driver. iPad: `AVCaptureDevice.DiscoverySession(.external)`, activeFormat 256×384, output pixel format `yuvs`, no conversion. No commands there (shutter runs on the camera's own schedule), so hide or explain disabled controls.
 2. **Bridge** – LAN stream from another Glut (§6). This is how an **iPhone** gets a live picture: iOS gives iPhone apps no access to UVC devices or raw USB.
-3. **Demo** – synthetic, moving, plausible 256×192 radiometric scene (hand/cup/PCB-like blobs, 18–90 °C, noise, fixed sensor shading so flat-field can be tried). Always labelled "Demo".
+3. **Demo** – synthetic, moving, plausible 256×192 radiometric scene (a house on a winter evening, rendered by `tools/demo-scene`, −11 to 56 °C, noise, fixed sensor shading so flat-field can be tried). Always labelled "Demo".
 4. **File** – a saved radiometric capture.
 
 Auto-connect on start and on plug-in; reconnect after unplug without user action; stall watchdog 5 s (15 s before first frame).

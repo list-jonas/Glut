@@ -100,7 +100,7 @@ class SourceManager(private val app: Context, private val engine: Engine, privat
     /** Looks for the camera without ever showing a dialog. */
     fun poke() = handler.post { if (source == null) connectUsb(prompt = false) }
 
-    fun startDemo() = handler.post { wanted = SourceKind.DEMO; start(DemoSource(diag)) }
+    fun startDemo() = handler.post { wanted = SourceKind.DEMO; start(DemoSource(app.resources, diag)) }
 
     fun openFile(f: FileSource) = handler.post { file = f; wanted = SourceKind.FILE; start(f) }
 
@@ -118,7 +118,7 @@ class SourceManager(private val app: Context, private val engine: Engine, privat
     fun wake() = handler.post {
         if (_state.value.phase != Phase.STANDBY || source != null) return@post
         asked = false
-        if (_state.value.kind == SourceKind.DEMO) start(DemoSource(diag)) else connectUsb()
+        if (_state.value.kind == SourceKind.DEMO) start(DemoSource(app.resources, diag)) else connectUsb()
     }
 
     private val again = Runnable { rateChanged() }
@@ -150,7 +150,7 @@ class SourceManager(private val app: Context, private val engine: Engine, privat
         if (source != null) return
         if (device() != null) { connectUsb(); return }
         when (wanted) {
-            SourceKind.DEMO -> start(DemoSource(diag))
+            SourceKind.DEMO -> start(DemoSource(app.resources, diag))
             SourceKind.FILE -> file?.let { f -> start(FileSource(f.name, f.serial, f.thermal, f.lowGain)) }
             else -> connectUsb()
         }
